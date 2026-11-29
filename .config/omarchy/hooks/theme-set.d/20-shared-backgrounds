@@ -1,0 +1,17 @@
+#!/bin/bash
+# Point the new theme's user background folder at the shared one, so every
+# theme rotates, cycles and picks from ~/Pictures/backgrounds (plus the theme's
+# own backgrounds). A theme folder that already holds images is left alone.
+
+theme=$1
+shared="$HOME/Pictures/backgrounds"
+dir="$HOME/.config/omarchy/backgrounds/$theme"
+
+[[ -n $theme ]] || exit 0
+mkdir -p "$shared" "${dir%/*}"
+
+[[ -L $dir ]] && exit 0                      # already linked
+[[ -d $dir ]] && { rmdir "$dir" 2>/dev/null || exit 0; }  # replace only if empty
+[[ -e $dir ]] && exit 0
+
+ln -s "$shared" "$dir"
