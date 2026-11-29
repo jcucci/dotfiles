@@ -5,7 +5,9 @@
 -- o.transparent_window("my-app")
 -- o.transparent_window("my-app", "0.9 0.85") -- Custom active/inactive opacity.
 o.transparent_window("herdr-app", "0.9 0.85")
-o.transparent_window("(Slack|obsidian)", "0.9 0.9")
+o.transparent_window("([Ss]lack|obsidian)", "0.9 0.9") -- Slack's class is "slack" on Arch
+-- Outlook web app (omarchy install service microsoft); class prefix follows the browser.
+o.transparent_window("(brave|chrome|chromium)-outlook[.]office[.]com__.*", "0.9 0.9")
 
 -- https://wiki.hypr.land/Configuring/Basics/Variables/#general
 -- hl.config({
