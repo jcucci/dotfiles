@@ -1,0 +1,9 @@
+[Unit]
+Description=Switch to a random Omarchy background
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=%h/.local/state/omarchy/current/theme.name
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/omarchy/bg-rotate.sh

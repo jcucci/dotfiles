@@ -1,0 +1,11 @@
+[Unit]
+Description=Rotate the Omarchy background every 5 minutes
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=graphical-session.target
