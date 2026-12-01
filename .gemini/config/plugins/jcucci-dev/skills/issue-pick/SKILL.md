@@ -92,10 +92,16 @@ Check whether `herdr-app` is available and reachable (`herdr-app status`).
 - **If `herdr-app` is reachable:**
   - Check `herdr-app ls` for an existing local space/pane already inside `"$wt_path"`:
     - If one already exists with an active agent, focus it with `herdr-app do pane.focus --pane <pane-id>` instead of starting a duplicate session.
-    - Otherwise, create and focus a new unnamed space in `"$wt_path"` launching `agy` interactively (`-i` / `--prompt-interactive`) with `initial_prompt` (leaving the space unnamed nests it under the repo in Herdr's sidebar; use `jq` to safely encode the JSON payload):
+    - Otherwise, create and focus a new unnamed space in `"$wt_path"` launching `agy` interactively (`-i` / `--prompt-interactive`) with `initial_prompt` (leaving the space unnamed nests it under the repo in Herdr's sidebar; use `jq` to safely encode the JSON payload, and pass session-only `--settings` to auto-trust worktrees under `~/projects/` without modifying `settings.json`):
       ```bash
-      payload=$(jq -n --arg folder "$wt_path" --arg prompt "$initial_prompt" \
-        '{folder: $folder, machine: "", argv: ["agy", "-i", $prompt]}')
+      if [[ "$wt_path/" == "$HOME/projects/"* ]]; then
+        agy_settings=$(jq -nc --arg p "$wt_path" '{trustedWorkspaces: [$p]}')
+        payload=$(jq -n --arg folder "$wt_path" --arg settings "$agy_settings" --arg prompt "$initial_prompt" \
+          '{folder: $folder, machine: "", argv: ["agy", "--settings", $settings, "-i", $prompt]}')
+      else
+        payload=$(jq -n --arg folder "$wt_path" --arg prompt "$initial_prompt" \
+          '{folder: $folder, machine: "", argv: ["agy", "-i", $prompt]}')
+      fi
       herdr-app do space.new "$payload"
       ```
 - **Fallback (if `herdr-app` is unavailable or unreachable):**

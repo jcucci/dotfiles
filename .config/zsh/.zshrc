@@ -158,6 +158,7 @@ ninjatestsource() {
 }
 
 [ -f ~/.config/zsh/dev.env ] && source_env_file $HOME/.config/zsh/dev.env
+[ -f ~/.config/zsh/agy.zsh ] && source ~/.config/zsh/agy.zsh
 [ -f ~/.config/zsh/azure.zsh ] && source ~/.config/zsh/azure.zsh
 [ -f ~/.config/zsh/claude.zsh ] && source ~/.config/zsh/claude.zsh
 [ -f ~/.config/zsh/dotnet.zsh ] && source ~/.config/zsh/dotnet.zsh
