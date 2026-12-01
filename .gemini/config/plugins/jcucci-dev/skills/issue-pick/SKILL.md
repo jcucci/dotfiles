@@ -1,9 +1,9 @@
 ---
 name: issue-pick
-description: Sync with latest main, evaluate open GitHub issues, pick one to work on, create a git worktree branch, and open/focus a new shell pane in Herdr (without launching an agent). Use when the user asks to pick a GitHub issue to work on.
+description: Sync with latest main, evaluate open GitHub issues, pick one to work on, create a git worktree branch, and open/focus a new Herdr pane running agy with an initial prompt to plan and implement the issue. Use when the user asks to pick a GitHub issue to work on.
 ---
 
-# Pick a GitHub Issue (Worktree + Herdr)
+# Pick a GitHub Issue (Worktree + Herdr + agy)
 
 ## Context
 
@@ -14,7 +14,7 @@ First list open issues and inspect the repository:
 
 ## Task
 
-Fetch latest changes from the base branch, pick an open issue, create a git worktree branch for it, and open a new Herdr pane in that worktree (without auto-launching any agent).
+Fetch latest changes from the base branch, pick an open issue, create a git worktree branch for it, and open a new Herdr pane in that worktree running `agy` with an initial prompt to plan and implement the issue.
 
 ### 1. Sync with latest main
 
@@ -80,22 +80,34 @@ Create (or reuse) the worktree from `origin/<base>`:
     ```
   - If `~/.config/worktrunk/copy-local-files` is executable, run it inside `"$wt_path"` with `"$main_repo"` so small local ignored files (`.env`, `.vscode/`, etc.) carry over.
 
-### 4. Open and navigate to the pane in Herdr
+### 4. Open the worktree pane in Herdr and launch `agy`
+
+Build a clear, self-contained `initial_prompt` for `agy` that includes:
+- The selected issue (`#<number>`: `<title>`, `<url>`) and its body / acceptance criteria
+- The branch name (`<branch>`)
+- Instructions to inspect the relevant parts of the codebase, draft an implementation plan first, and then implement and verify the feature/fix (running build/tests)
 
 Check whether `herdr-app` is available and reachable (`herdr-app status`).
 
 - **If `herdr-app` is reachable:**
-  - Check `herdr-app ls` for an existing local pane already inside `"$wt_path"`. If one exists, focus it with `herdr-app do pane.focus --pane <pane-id>`.
-  - Otherwise create and focus a new unnamed space in `"$wt_path"` with a plain shell (**do not pass `--argv` or start any agent**; leaving it unnamed nests it under the repo in Herdr's sidebar):
-    ```bash
-    herdr-app do space.new --folder "$wt_path" --machine ""
-    ```
+  - Check `herdr-app ls` for an existing local space/pane already inside `"$wt_path"`:
+    - If one already exists with an active agent, focus it with `herdr-app do pane.focus --pane <pane-id>` instead of starting a duplicate session.
+    - Otherwise, create and focus a new unnamed space in `"$wt_path"` launching `agy` interactively (`-i` / `--prompt-interactive`) with `initial_prompt` (leaving the space unnamed nests it under the repo in Herdr's sidebar; use `jq` to safely encode the JSON payload):
+      ```bash
+      payload=$(jq -n --arg folder "$wt_path" --arg prompt "$initial_prompt" \
+        '{folder: $folder, machine: "", argv: ["agy", "-i", $prompt]}')
+      herdr-app do space.new "$payload"
+      ```
 - **Fallback (if `herdr-app` is unavailable or unreachable):**
-  - Tell the user the worktree branch `<branch>` and path `"$wt_path"` are ready, and that they can press `C-a n` (`prefix + n`) in Herdr and enter `<branch>` to open the pane.
+  - Tell the user the worktree branch `<branch>` and path `"$wt_path"` are ready, and include the command to start `agy` there:
+    ```bash
+    cd "$wt_path" && agy -i "<initial_prompt>"
+    ```
 
 ### 5. Handoff summary
 
-Do **not** launch an agent in the new pane or modify code in the original checkout. Give the user a concise summary so they can start whichever agent they want in the new pane:
+Do **not** modify code in the original checkout. Give the user a concise summary:
 - Selected issue (`#<number>`, title, URL)
 - Key acceptance criteria / technical notes from the issue body
 - Created branch name and worktree path
+- Confirmation that `agy` was launched in the new Herdr pane (or the fallback command if Herdr wasn't reachable)
