@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "sherlock": {
+      "command": "/home/jcucci/.dotnet/tools/sherlock-mcp",
+      "env": {
+        "SHERLOCK_TOOL_PROFILE": "core"
+      }
+    }
+  }
+}
