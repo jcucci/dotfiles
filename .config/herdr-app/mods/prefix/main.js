@@ -82,22 +82,36 @@ function togglePanel(view) {
   const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).reduce((hit, c) => hit ?? find(c, id), undefined));
   const panel = find(layout(), "panel"), body = find(panel, "panel-body");
   if (!body) return say("This layout has no Files or Changes panel");
-  if (!panel.hidden && body.active === view) return run("layout.hide", { id: "panel" });
+  if (!panel.hidden && body.active === view) {
+    setShared("changes.ignore_focus_until", Date.now() + 250);
+    run("layout.hide", { id: "panel" });
+    const f = focused();
+    if (f?.pane) run("pane.focus", { pane: f.pane });
+    else if (f?.terminal) run("pane.focus", { terminal: f.terminal });
+    return;
+  }
   run("layout.select", { stack: "panel-body", child: view });
   run("layout.show", { id: "panel" });
+  if (view === "changes") {
+    setShared("changes.ignore_focus_until", 0);
+    setShared("changes.focus_at", Date.now());
+  }
 }
 
-async function git(cwd, ...args) {
-  const r = await exec("git", ["-C", cwd, ...args]);
+const EXTRA_PATH = "$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin";
+
+async function gitOn(on, cwd, ...args) {
+  const r = await exec("git", ["-C", cwd, ...args], on ? { on } : undefined);
   return r.code === 0 ? r.stdout.trim() : null;
 }
+const git = (cwd, ...args) => gitOn(null, cwd, ...args);
 
-async function repoAt(cwd) {
-  const top = cwd && await git(cwd, "rev-parse", "--show-toplevel");
-  const common = top && await git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+async function repoAt(cwd, on = null) {
+  const top = cwd && await gitOn(on, cwd, "rev-parse", "--show-toplevel");
+  const common = top && await gitOn(on, cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
   if (!common) return null;
   const main = common.replace(/\/\.git$/, "");
-  return { top, main, linked: top !== main, branch: await git(top, "branch", "--show-current") };
+  return { top, main, linked: top !== main, branch: await gitOn(on, top, "branch", "--show-current") };
 }
 
 // herdr-app prints what it made, so the new space's ids are known
@@ -109,36 +123,78 @@ async function make(...args) {
 }
 
 // Same rule as claude() in zsh/claude.zsh
-const account = (path) => (inside(path, `${home()}/projects/sharp`) ? "work" : "personal");
+const account = (path, homeDir = home()) => (inside(path, `${homeDir}/projects/sharp`) ? "work" : "personal");
 
-async function newWorktree(cwd, branch) {
-  const repo = await repoAt(cwd);
-  if (!repo) throw new Error("Not in a git repository.");
-  const exists = await git(repo.main, "show-ref", "--verify", `refs/heads/${branch}`) !== null;
-  const r = await exec("wt", ["-C", repo.main, "switch", "--no-cd", "--format", "json", ...(exists ? [] : ["--create"]), branch], { timeout: 600_000 });
-  if (r.code !== 0) throw new Error(/needs approval/.test(r.stderr) ? "Project hooks need approval: run `wt config approvals add` in the repo, then retry." : r.stderr.slice(0, 400));
-  const path = JSON.parse(r.stdout).path;
-  if (!path) throw new Error("wt reported no path.");
-  if (account(path) !== account(repo.main)) throw new Error(`${path} would use a different Claude account than ${repo.main}.`);
-  const open = panes().find((p) => p.cwd && inside(p.cwd, path) && !spaces().find((s) => s.tabs.some((t) => t.id === p.tab))?.machine);
-  if (open) return run("pane.focus", { pane: open.pane });
-  // Claude on top, a shell below, zoomed onto Claude (C-a b reveals the shell).
-  // The space stays unnamed so the sidebar nests it under its repo.
-  const made = await make("space.new", "--folder", path, "--machine", "", "--tab", "claude", "--argv", '["claude"]');
-  const agent = (await panesOf(made.tab)).find((p) => p.terminal === made.terminal);
-  if (!agent) return;
-  await make("pane.split", "--direction", "down", "--pane", agent.pane);
-  await make("pane.zoom", "--pane", agent.pane);
+async function wtPathOn(on = null) {
+  const r = await exec("sh", ["-c", `PATH="${EXTRA_PATH}:$PATH"; command -v wt`], on ? { on, timeout: 10_000 } : { timeout: 10_000 });
+  return r.code === 0 ? r.stdout.trim() || "wt" : null;
+}
+const hasWt = (on = null) => wtPathOn(on).then(Boolean);
+
+async function homeOn(on = null) {
+  if (!on) return home();
+  const r = await exec("sh", ["-c", 'printf %s "$HOME"'], { on, timeout: 10_000 });
+  if (r.code !== 0 || !r.stdout.trim()) throw new Error(`Could not resolve $HOME on ${on}.`);
+  return r.stdout.trim();
 }
 
-// The model can lag the command by a frame
-async function panesOf(tabId) {
-  for (let i = 0; i < 20; i++) {
-    const mine = panes().filter((p) => p.tab === tabId);
-    if (mine.length) return mine;
-    await exec("sleep", ["0.1"]);
+const PROBE_WT = `PATH="${EXTRA_PATH}:$PATH"
+wt_bin=$(command -v wt 2>/dev/null || true)
+top=$([ -n "$1" ] && git -C "$1" rev-parse --show-toplevel 2>/dev/null || true)
+common=$([ -n "$top" ] && git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+printf '%s\\n%s\\n%s\\n%s\\n' "$HOME" "$wt_bin" "$top" "$common"`;
+
+async function probeWorktree(cwd, on = null) {
+  try {
+    const r = await exec("sh", ["-c", PROBE_WT, "_", cwd ?? ""], on ? { on, timeout: 10_000 } : { timeout: 10_000 });
+    if (r.code !== 0) return null;
+    const [userHome, wtBin, top, common] = r.stdout.split("\n");
+    const main = common ? common.replace(/\/\.git$/, "") : null;
+    return {
+      home: userHome || (on ? null : home()),
+      wtBin: wtBin || null,
+      repo: top && main ? { top, main, linked: top !== main } : null,
+    };
+  } catch {
+    return null;
   }
-  return [];
+}
+
+const sanitizeBranch = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+
+async function newWorktree(cwd, branch, machine = null, preflight = null) {
+  const on = machine || null;
+  const opts = on ? { on, timeout: 600_000 } : { timeout: 600_000 };
+  const repo = preflight?.repo ?? await repoAt(cwd, on);
+  if (!repo) throw new Error("Not in a git repository.");
+  const targetHome = preflight?.home ?? await homeOn(on);
+  const wtBin = preflight ? preflight.wtBin : await wtPathOn(on);
+  const exists = await gitOn(on, repo.main, "show-ref", "--verify", `refs/heads/${branch}`) !== null;
+  let path;
+  if (wtBin) {
+    const r = await exec(wtBin, ["-C", repo.main, "switch", "--no-cd", "--format", "json", ...(exists ? [] : ["--create"]), branch], opts);
+    if (r.code !== 0) throw new Error(/needs approval/.test(r.stderr) ? "Project hooks need approval: run `wt config approvals add` in the repo, then retry." : r.stderr.slice(0, 400));
+    path = JSON.parse(r.stdout).path;
+    if (!path) throw new Error("wt reported no path.");
+  } else {
+    const repoName = repo.main.split("/").pop();
+    const parentDir = repo.main.slice(0, -(repoName.length + 1));
+    path = `${parentDir}/${repoName}-worktrees/${sanitizeBranch(branch)}`;
+    const addArgs = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, "HEAD"];
+    const r = await exec("git", ["-C", repo.main, ...addArgs], opts);
+    if (r.code !== 0) throw new Error(r.stderr.slice(0, 400) || "git worktree add failed.");
+    const copyHook = `${targetHome}/.config/worktrunk/copy-local-files`;
+    await exec("sh", ["-c", `[ -x "$1" ] && (cd "$2" && "$1" "$3") || true`, "_", copyHook, path, repo.main], opts);
+  }
+  if (account(path, targetHome) !== account(repo.main, targetHome)) {
+    throw new Error(`${path} would use a different Claude account than ${repo.main}.`);
+  }
+  const open = panes().find((p) => p.cwd && inside(p.cwd, path)
+    && (spaces().find((s) => s.tabs.some((t) => t.id === p.tab))?.machine ?? null) === on);
+  if (open) return run("pane.focus", { pane: open.pane });
+  // Open a plain shell in the new unnamed space so the sidebar nests it under its repo.
+  // No agent is started automatically; C-a b splits a bottom shell on demand.
+  await make("space.new", "--folder", path, "--machine", on ?? "");
 }
 
 async function worktreeToClose() {
@@ -168,8 +224,10 @@ async function removeWorktree(w) {
   const alive = () => terminals().some((t) => t.state === "live" && w.terminals.includes(t.address));
   for (let i = 0; i < 100 && alive(); i++) await exec("sleep", ["0.1"]);
   if (alive()) throw new Error(`${w.branch}: its terminals haven't stopped, so the worktree was kept.`);
-  const r = await exec("wt", ["-C", w.main, "remove", w.branch, "--foreground", "--yes"], { timeout: 600_000 });
-  if (r.code !== 0) throw new Error(`${w.branch}: ${r.stderr.slice(-400) || "wt remove failed."}`);
+  const r = (await hasWt())
+    ? await exec("wt", ["-C", w.main, "remove", w.branch, "--foreground", "--yes"], { timeout: 600_000 })
+    : await exec("git", ["-C", w.main, "worktree", "remove", w.top], { timeout: 600_000 });
+  if (r.code !== 0) throw new Error(`${w.branch}: ${r.stderr.slice(-400) || "worktree remove failed."}`);
   say(`Worktree ${w.branch} removed`, "success");
 }
 
@@ -220,7 +278,7 @@ async function closeSpace(id, worktrees, remove) {
 
 // Plain sh, run on each machine: projects (minus worktrunk folders), then zoxide.
 // PATH is widened because a remote non-login shell may not have zoxide on it.
-const LIST_DIRS = `PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"
+const LIST_DIRS = `PATH="${EXTRA_PATH}:$PATH"
 printf '%s\\n' "$HOME"
 for d in "$HOME"/projects/*/ "$HOME"/projects/sharp/*/; do
   d=\${d%/}
@@ -339,7 +397,10 @@ const KEYS = {
 };
 for (const [key, direction] of [["H", "left"], ["J", "down"], ["K", "up"], ["L", "right"]]) {
   KEYS[key] = [`resize ${direction}`, go("pane.resize", { direction }), true];
-  KEYS[direction] = [`go ${direction}`, go("pane.go", { direction })];
+  KEYS[direction] = [`go ${direction}`, () => {
+    if (direction !== "right") setShared("changes.ignore_focus_until", Date.now() + 250);
+    run("pane.go", { direction });
+  }];
 }
 
 export default class Prefix extends View {
@@ -367,7 +428,7 @@ export default class Prefix extends View {
     }
   }
 
-  close() { closeOverlay(props().overlay); }
+  close() { this.closed = true; closeOverlay(props().overlay); }
 
   fail(error, cx) { this.mode = "error"; this.error = String(error?.message ?? error); this.handle.focus(); cx.notify(); }
 
@@ -481,19 +542,37 @@ export default class Prefix extends View {
       .child(div().text_size(11).text_color(t.dim).child(note));
   }
 
-  askBranch(cx) {
-    const s = space();
-    // Other machines have their own worktree setup: use Herdr's dialog there
-    if (s?.machine) { this.close(); openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 300, props: { space: s.id, action: "new" } }); return; }
+  openBranchPrompt(cx, cwd, machine, preflight) {
     this.mode = "branch";
     this.input = InputState.new({ placeholder: "branch name" });
     this.input.on("submit", (_e, cx) => {
       const branch = this.input.value().trim();
-      if (branch) this.work(cx, `Creating ${branch}…`, () => newWorktree(this.cwd, branch));
+      if (branch) this.work(cx, `Creating ${branch}…`, () => newWorktree(cwd, branch, machine, preflight));
     });
     this.input.focus();
     cx.timer.after(100, () => this.input.focus());
     cx.notify();
+  }
+
+  askBranch(cx) {
+    const s = space();
+    const machine = s?.machine ?? null;
+    const tabs = new Set((s?.tabs ?? []).map((t) => t.id));
+    const cwd = this.cwd || panes().find((p) => p.cwd && tabs.has(p.tab))?.cwd || s?.folder || null;
+    this.mode = "busy";
+    this.error = machine ? `Checking ${machine}…` : "Checking repo…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const preflight = await probeWorktree(cwd, machine);
+      if (this.closed) return;
+      // Fall back to Herdr's dialog only when wt isn't installed or the folder isn't a git repo.
+      if (!preflight?.wtBin || !preflight?.repo) {
+        this.close();
+        if (s) openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 300, props: { space: s.id, action: "new" } });
+        return;
+      }
+      this.openBranchPrompt(cx, cwd, machine, preflight);
+    });
   }
 
   askClose(cx) {
@@ -546,7 +625,7 @@ export default class Prefix extends View {
       .size_full().p(14).gap(8).bg(t.popover).text_size(12.5)
       .child(div().font_semibold().text_color(t.accent).child("C-a"));
     if (this.mode === "dirs") return body.child(this.renderDirs(t));
-    if (this.mode === "branch") return body.child(text("New worktree branch (worktrunk, opens Claude + shell)"))
+    if (this.mode === "branch") return body.child(text("New worktree branch"))
       .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_color(t.foreground));
     if (this.mode === "agent") return body.child(text("Agent number: 1-9"));
     if (this.mode === "busy") return body.child(text(this.error, t.muted));
