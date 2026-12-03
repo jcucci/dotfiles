@@ -103,6 +103,9 @@
       }
     }
   },
+  "layout:main-custom": {
+    "cmd-w": "tabs-custom.close_tab"
+  },
   "mod:prefix": {
     "ctrl-a": "prefix.literal"
   }

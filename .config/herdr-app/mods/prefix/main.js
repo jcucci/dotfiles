@@ -2,7 +2,7 @@
 // Mirrors ~/.config/tmux/tmux.conf. Resize and agent-cycle keys repeat, like `bind -r`.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, spaces, panes, agents, terminals, focused, exec, hc, home, shared, setShared, notify, nextCommand, layout } from "herdr";
+import { run, props, closeOverlay, theme, spaces, panes, agents, terminals, focused, exec, hc, home, shared, setShared, notify, nextCommand, layout } from "herdr";
 
 const REPEAT_MS = 700;
 const HOLD = "hold"; // terminal label: parked agents, skipped by C-a y
@@ -44,10 +44,10 @@ function toggleApp(name, argv) {
   else run("tab.new", { name, argv });
 }
 
-function toggleBottom() {
+function togglePane(direction) {
   const mine = panes().filter((p) => p.tab === tab()?.id);
   const at = mine.find((p) => p.focused) ?? mine[0], last = mine.at(-1);
-  if (mine.length < 2) return run("pane.split", { direction: "down" });
+  if (mine.length < 2) return run("pane.split", { direction });
   if (at.pane === last.pane) return run("pane.zoom", { pane: mine.at(-2).pane });
   if (mine.some((p) => p.zoomed)) run("pane.zoom", { pane: at.pane });
   run("pane.focus", { pane: last.pane });
@@ -104,7 +104,6 @@ async function gitOn(on, cwd, ...args) {
   const r = await exec("git", ["-C", cwd, ...args], on ? { on } : undefined);
   return r.code === 0 ? r.stdout.trim() : null;
 }
-const git = (cwd, ...args) => gitOn(null, cwd, ...args);
 
 async function repoAt(cwd, on = null) {
   const top = cwd && await gitOn(on, cwd, "rev-parse", "--show-toplevel");
@@ -129,7 +128,6 @@ async function wtPathOn(on = null) {
   const r = await exec("sh", ["-c", `PATH="${EXTRA_PATH}:$PATH"; command -v wt`], on ? { on, timeout: 10_000 } : { timeout: 10_000 });
   return r.code === 0 ? r.stdout.trim() || "wt" : null;
 }
-const hasWt = (on = null) => wtPathOn(on).then(Boolean);
 
 async function homeOn(on = null) {
   if (!on) return home();
@@ -162,7 +160,7 @@ async function probeWorktree(cwd, on = null) {
 
 const sanitizeBranch = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
 
-async function newWorktree(cwd, branch, machine = null, preflight = null) {
+async function newWorktree(cwd, branch, machine = null, preflight = null, spaceId = null) {
   const on = machine || null;
   const opts = on ? { on, timeout: 600_000 } : { timeout: 600_000 };
   const repo = preflight?.repo ?? await repoAt(cwd, on);
@@ -192,27 +190,46 @@ async function newWorktree(cwd, branch, machine = null, preflight = null) {
   const open = panes().find((p) => p.cwd && inside(p.cwd, path)
     && (spaces().find((s) => s.tabs.some((t) => t.id === p.tab))?.machine ?? null) === on);
   if (open) return run("pane.focus", { pane: open.pane });
-  // Open a plain shell in the new unnamed space so the sidebar nests it under its repo.
-  // No agent is started automatically; C-a b splits a bottom shell on demand.
-  await make("space.new", "--folder", path, "--machine", on ?? "");
+  const targetSpace = spaceId ?? space()?.id;
+  if (!targetSpace) throw new Error("No active space.");
+  await make("tab.new", JSON.stringify({ space: targetSpace, folder: path, name: branch }));
 }
 
-async function worktreeToClose() {
-  const s = space(), cwd = focused()?.cwd;
-  if (!s || s.machine) return null;
-  const repo = await repoAt(cwd);
+async function worktreeToClose(tabId = null) {
+  const allSpaces = spaces();
+  const targetTab = tabId
+    ? allSpaces.flatMap((s) => s.tabs).find((t) => t.id === tabId)
+    : tab();
+  if (!targetTab) return null;
+  const s = allSpaces.find((x) => x.tabs.some((t) => t.id === targetTab.id));
+  if (!s) return null;
+  const on = s.machine || null;
+  const allPanes = panes();
+  const mine = allPanes.filter((p) => p.tab === targetTab.id);
+  const cwd = (mine.find((p) => p.focused && p.cwd) ?? mine.find((p) => p.cwd))?.cwd;
+  const repo = await repoAt(cwd, on);
   if (!repo?.linked) return null;
-  const tabs = new Set(s.tabs.map((t) => t.id));
-  const mine = panes().filter((p) => tabs.has(p.tab));
-  return { ...repo, spaces: [s.id], terminals: mine.map((p) => p.terminal).filter(Boolean), strays: mine.filter((p) => p.cwd && !inside(p.cwd, repo.top)).length };
+  const sameMachineTabs = new Set(allSpaces.filter((x) => (x.machine || null) === on).flatMap((x) => x.tabs.map((t) => t.id)));
+  const others = allPanes.filter((p) => p.tab !== targetTab.id && sameMachineTabs.has(p.tab) && p.cwd && inside(p.cwd, repo.top)).length;
+  const w = {
+    ...repo,
+    on,
+    tabId: targetTab.id,
+    terminals: mine.map((p) => p.terminal).filter(Boolean),
+    strays: mine.filter((p) => p.cwd && !inside(p.cwd, repo.top)).length,
+    others,
+    statuses: mine.map((p) => p.status).filter(Boolean),
+  };
+  w.why = await blocker(w);
+  return w;
 }
 
 // Why a worktree can't be removed, or null. Dirty ones are refused.
 async function blocker(w) {
   if (!w.branch) return "detached HEAD: remove it by hand";
-  if (w.strays) return "its space also has terminals outside the worktree; close those first";
-  if (w.others) return "a terminal in another space is inside it";
-  const dirty = await git(w.top, "status", "--porcelain");
+  if (w.strays) return "this tab also has panes outside the worktree; close those first";
+  if (w.others) return "another tab is still inside this worktree; close it first";
+  const dirty = await gitOn(w.on, w.top, "status", "--porcelain");
   return dirty === null ? "git status failed" : dirty ? "uncommitted changes; commit or discard first" : null;
 }
 
@@ -220,60 +237,56 @@ async function blocker(w) {
 async function removeWorktree(w) {
   const why = await blocker(w);
   if (why) throw new Error(`${w.branch ?? w.top}: ${why}.`);
-  for (const id of w.spaces) run("space.close", { id, confirmed: true });
+  run("tab.close", { id: w.tabId, confirmed: true });
   const alive = () => terminals().some((t) => t.state === "live" && w.terminals.includes(t.address));
   for (let i = 0; i < 100 && alive(); i++) await exec("sleep", ["0.1"]);
   if (alive()) throw new Error(`${w.branch}: its terminals haven't stopped, so the worktree was kept.`);
-  const r = (await hasWt())
-    ? await exec("wt", ["-C", w.main, "remove", w.branch, "--foreground", "--yes"], { timeout: 600_000 })
-    : await exec("git", ["-C", w.main, "worktree", "remove", w.top], { timeout: 600_000 });
+  const opts = w.on ? { on: w.on, timeout: 600_000 } : { timeout: 600_000 };
+  const wtBin = await wtPathOn(w.on);
+  const r = wtBin
+    ? await exec(wtBin, ["-C", w.main, "remove", w.branch, "--foreground", "--yes"], opts)
+    : await exec("git", ["-C", w.main, "worktree", "remove", w.top], opts);
   if (r.code !== 0) throw new Error(`${w.branch}: ${r.stderr.slice(-400) || "worktree remove failed."}`);
   say(`Worktree ${w.branch} removed`, "success");
 }
 
-// The open worktrees closing this space involves: itself if it is one, else the
-// same repo's worktree spaces (what the sidebar nests under it), one per checkout.
-async function worktreesUnder(s) {
-  if (!s || s.machine) return [];
-  const all = panes();
-  const paneList = (x) => all.filter((p) => x.tabs.some((t) => t.id === p.tab));
-  const repoOf = (x) => repoAt(paneList(x).find((p) => p.cwd)?.cwd ?? x.folder);
-  const own = await repoOf(s);
-  if (!own) return [];
-  const local = spaces().filter((x) => !x.machine);
-  const found = new Map();
-  for (const x of local) {
-    const r = x.id === s.id ? own : await repoOf(x);
-    if (!r?.linked || r.main !== own.main || (own.linked && r.top !== own.top)) continue;
-    const w = found.get(r.top) ?? { ...r, spaces: [], terminals: [], strays: 0, statuses: [] };
-    const mine = paneList(x);
-    w.spaces.push(x.id);
-    w.terminals.push(...mine.map((p) => p.terminal).filter(Boolean));
-    w.strays += mine.filter((p) => p.cwd && !inside(p.cwd, r.top)).length;
-    w.statuses.push(...mine.map((p) => p.status).filter(Boolean));
-    found.set(r.top, w);
+// Linked worktrees on disk for a repo checkout (excluding the main checkout, bare, and prunable).
+async function linkedWorktrees(cwd, on = null) {
+  const opts = on ? { on, timeout: 10_000 } : { timeout: 10_000 };
+  const repo = await repoAt(cwd, on);
+  if (!repo || repo.linked) return [];
+  const r = await exec("git", ["-C", repo.main, "worktree", "list", "--porcelain"], opts);
+  if (r.code !== 0) return [];
+  const out = [];
+  for (const block of r.stdout.split(/\n\n+/)) {
+    const lines = block.split("\n");
+    const path = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+    if (!path || path === repo.main || path === cwd) continue;
+    if (lines.some((l) => l === "bare" || l.startsWith("prunable"))) continue;
+    const branch = lines.find((l) => l.startsWith("branch "))?.slice(7).replace(/^refs\/heads\//, "") ?? null;
+    out.push({ path, branch });
   }
-  const list = [...found.values()];
-  for (const w of list) {
-    w.others = local.filter((x) => !w.spaces.includes(x.id)).flatMap(paneList).filter((p) => p.cwd && inside(p.cwd, w.top)).length;
-    w.why = await blocker(w);
-  }
-  return list;
+  return out;
 }
 
-// remove: also remove the worktrees, checked first so a blocked one stops everything.
-// Otherwise only the spaces close; C-a n or C-a N opens a kept worktree again.
-async function closeSpace(id, worktrees, remove) {
-  if (remove) {
-    for (const w of worktrees) {
-      const why = await blocker(w);
-      if (why) throw new Error(`Nothing was closed. ${w.branch ?? w.top}: ${why}.`);
-    }
-    for (const w of worktrees) await removeWorktree(w);
-  } else {
-    for (const x of worktrees.flatMap((w) => w.spaces)) if (x !== id) run("space.close", { id: x, confirmed: true });
+async function openSpaceWithWorktrees(d) {
+  const on = d.machine ?? null;
+  const created = await make("space.new", JSON.stringify({ folder: d.path, machine: on ?? "" }));
+  const spaceId = created?.space;
+  if (!spaceId) return;
+  const worktrees = await linkedWorktrees(d.path, on).catch(() => []);
+  if (!worktrees.length) return;
+  const allPanes = panes();
+  const sameMachineTabs = new Set(spaces().filter((s) => (s.machine ?? null) === on).flatMap((s) => s.tabs.map((t) => t.id)));
+  let restored = 0;
+  for (const wt of worktrees) {
+    if (allPanes.some((p) => sameMachineTabs.has(p.tab) && p.cwd && inside(p.cwd, wt.path))) continue;
+    try {
+      await make("tab.new", JSON.stringify({ space: spaceId, folder: wt.path, ...(wt.branch ? { name: wt.branch } : {}) }));
+      restored++;
+    } catch {}
   }
-  if (!worktrees.some((w) => remove && w.spaces.includes(id))) run("space.close", { id, confirmed: true });
+  if (restored > 0 && created.tab) run("tab.select", { id: created.tab });
 }
 
 // Plain sh, run on each machine: projects (minus worktrunk folders), then zoxide.
@@ -324,13 +337,6 @@ function spaceAt(d, folders = spaceFolders()) {
     && (cwd === d.path || (s.name === d.name && inside(cwd, d.path))))?.s;
 }
 
-function openDir(d) {
-  if (d.tab) return run("tab.select", { id: d.tab });
-  const there = spaceAt(d);
-  if (there) run("space.select", { id: there.id });
-  else run("space.new", { folder: d.path, machine: d.machine ?? "" });
-}
-
 // One row per open tab, the shown one last so Enter goes somewhere else.
 // `text` is what a search sees: every pane's folder and branch, plus names.
 function openTabs() {
@@ -364,14 +370,15 @@ const go = (name, args) => () => run(name, args ?? {});
 const KEYS = {
   "\\": ["split right", go("pane.split", { direction: "right" })],
   "-": ["split down", go("pane.split", { direction: "down" })],
-  w: ["close pane", go("pane.close")],
+  x: ["close pane", go("pane.close")],
   m: ["zoom", go("pane.zoom")],
-  b: ["bottom pane", toggleBottom],
+  b: ["bottom pane", () => togglePane("down")],
+  r: ["right pane", () => togglePane("right")],
   t: ["new tab", go("tab.new")],
   "[": ["prev tab", go("tab.prev")],
   "]": ["next tab", go("tab.next")],
-  n: ["new worktree", "branch"],
-  W: ["close tab / worktree", "close"],
+  n: ["new worktree tab", "branch"],
+  w: ["close tab / worktree", "close"],
   o: ["go to space / dir", "spaces"],
   N: ["new space in…", "dirs"],
   d: ["main space", () => goSpace("main", home())],
@@ -380,7 +387,7 @@ const KEYS = {
   "(": ["prev space", go("space.prev")],
   ")": ["next space", go("space.next")],
   tab: ["last space", () => { const id = shared("prefix.last"); if (id) run("space.select", { id }); }],
-  X: ["close space", "closeSpace"],
+  X: ["close space", go("space.close")],
   a: ["claude tab", () => toggleApp("claude", ["claude"])],
   y: ["next waiting agent", nextWaiting],
   Y: ["agent 1-9", "agent"],
@@ -426,6 +433,7 @@ export default class Prefix extends View {
       setShared("prefix.last", shared("prefix.current") ?? null);
       setShared("prefix.current", id);
     }
+    if (props()?.action === "closeTab") this.askClose(cx, props()?.tabId ?? null);
   }
 
   close() { this.closed = true; closeOverlay(props().overlay); }
@@ -446,11 +454,9 @@ export default class Prefix extends View {
     if (this.mode === "error") return this.close();
     const k = symbol(e);
     if (this.mode === "agent") { this.close(); return /^[1-9]$/.test(k) && run("agent.select", { index: Number(k) }); }
-    if (this.mode === "remove") return k === "y" ? this.work(cx, "Removing worktree…", () => removeWorktree(this.target)) : this.close();
-
-    if (this.mode === "removeAll") {
-      if (k === "y" && !this.targets.some((w) => w.why)) return this.work(cx, "Removing worktrees…", () => closeSpace(this.spaceId, this.targets, true));
-      if (k === "n") return this.work(cx, "Closing…", () => closeSpace(this.spaceId, this.targets, false));
+    if (this.mode === "remove") {
+      if (k === "y" && !this.target.why) return this.work(cx, "Removing worktree…", () => removeWorktree(this.target));
+      if (k === "n") { this.close(); return run("tab.close", { id: this.target.tabId, confirmed: true }); }
       return k === "y" ? undefined : this.close();
     }
 
@@ -460,7 +466,6 @@ export default class Prefix extends View {
     if (what === "agent") { this.mode = "agent"; return cx.notify(); }
     if (what === "branch") return this.askBranch(cx);
     if (what === "close") return this.askClose(cx);
-    if (what === "closeSpace") return this.askCloseSpace(cx);
     if (what === "literal") return this.literal(k.replace("-", "+"));
     if (what === "dirs") return this.askDir(cx);
     if (what === "spaces") return this.askDir(cx, true);
@@ -479,7 +484,7 @@ export default class Prefix extends View {
     this.mode = "dirs"; this.dirs = []; this.at = 0; this.query = ""; this.loading = true; this.notes = [];
     this.input = InputState.new({ placeholder: open ? "space, folder, branch or machine" : "project, folder or machine" });
     this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; cx.notify(); });
-    this.input.on("submit", () => this.pickDir());
+    this.input.on("submit", (_e, cx) => this.pickDir(cx));
     this.input.focus();
     cx.timer.after(100, () => this.input.focus());
     cx.spawn(async (cx) => {
@@ -500,11 +505,16 @@ export default class Prefix extends View {
     return matchDirs([...tabs, ...dirs], this.query);
   }
 
-  pickDir() {
-    const d = this.rows()[this.at];
+  chooseDir(d, cx) {
     if (!d) return;
-    this.close();
-    openDir(d);
+    if (d.tab) { this.close(); return run("tab.select", { id: d.tab }); }
+    const there = spaceAt(d);
+    if (there) { this.close(); return run("space.select", { id: there.id }); }
+    this.work(cx, `Opening ${d.name}…`, () => openSpaceWithWorktrees(d));
+  }
+
+  pickDir(cx) {
+    this.chooseDir(this.rows()[this.at], cx);
   }
 
   dirKey(e, cx) {
@@ -531,7 +541,7 @@ export default class Prefix extends View {
       .children(rows.slice(from, from + size).map((d, i) =>
         h_flex().id(`d-${from + i}`).h(22).px(8).gap(8).items_center().rounded(5).cursor_pointer()
           .bg(from + i === this.at ? t.selected : t.popover)
-          .on_click(() => { this.close(); openDir(d); })
+          .on_click((_e, cx) => this.chooseDir(d, cx))
           .when(Boolean(d.tab), (el) => el
             .child(div().w(8).flex_none().text_color(t[d.status] ?? t.accent).child("●"))
             .child(div().max_w(260).flex_none().truncate().text_color(t.foreground).child(d.label))
@@ -542,12 +552,12 @@ export default class Prefix extends View {
       .child(div().text_size(11).text_color(t.dim).child(note));
   }
 
-  openBranchPrompt(cx, cwd, machine, preflight) {
+  openBranchPrompt(cx, cwd, machine, preflight, spaceId) {
     this.mode = "branch";
     this.input = InputState.new({ placeholder: "branch name" });
     this.input.on("submit", (_e, cx) => {
       const branch = this.input.value().trim();
-      if (branch) this.work(cx, `Creating ${branch}…`, () => newWorktree(cwd, branch, machine, preflight));
+      if (branch) this.work(cx, `Creating ${branch}…`, () => newWorktree(cwd, branch, machine, preflight, spaceId));
     });
     this.input.focus();
     cx.timer.after(100, () => this.input.focus());
@@ -556,6 +566,7 @@ export default class Prefix extends View {
 
   askBranch(cx) {
     const s = space();
+    const spaceId = s?.id ?? null;
     const machine = s?.machine ?? null;
     const tabs = new Set((s?.tabs ?? []).map((t) => t.id));
     const cwd = this.cwd || panes().find((p) => p.cwd && tabs.has(p.tab))?.cwd || s?.folder || null;
@@ -565,22 +576,21 @@ export default class Prefix extends View {
     cx.spawn(async (cx) => {
       const preflight = await probeWorktree(cwd, machine);
       if (this.closed) return;
-      // Fall back to Herdr's dialog only when wt isn't installed or the folder isn't a git repo.
-      if (!preflight?.wtBin || !preflight?.repo) {
-        this.close();
-        if (s) openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 300, props: { space: s.id, action: "new" } });
+      if (!preflight?.repo) {
+        this.fail("Not in a git repository.", cx);
         return;
       }
-      this.openBranchPrompt(cx, cwd, machine, preflight);
+      this.openBranchPrompt(cx, cwd, machine, preflight, spaceId);
     });
   }
 
-  askClose(cx) {
+  askClose(cx, tabId = null) {
+    const targetId = tabId ?? tab()?.id ?? null;
     this.mode = "busy"; this.error = "…"; cx.notify();
     cx.spawn(async (cx) => {
       try {
-        this.target = await worktreeToClose();
-        if (!this.target) { this.close(); run("tab.close"); return; }
+        this.target = await worktreeToClose(targetId);
+        if (!this.target) { this.close(); run("tab.close", targetId ? { id: targetId } : {}); return; }
         this.mode = "remove";
         this.handle.focus();
         cx.notify();
@@ -588,33 +598,17 @@ export default class Prefix extends View {
     });
   }
 
-  askCloseSpace(cx) {
-    const s = space();
-    if (!s) return this.close();
-    this.mode = "busy"; this.error = "Checking for worktrees…"; cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        this.spaceId = s.id; this.spaceName = s.name;
-        this.targets = await worktreesUnder(s);
-        if (!this.targets.length) { this.close(); run("space.close", { id: s.id }); return; }
-        this.mode = "removeAll";
-        this.handle.focus();
-        cx.notify();
-      } catch (e) { this.fail(e, cx); }
-    });
-  }
-
-  renderRemoveAll(t, text) {
-    const blocked = this.targets.some((w) => w.why);
+  renderRemove(t, text) {
+    const w = this.target;
+    const blocked = Boolean(w.why);
     return v_flex().gap(8)
-      .child(text(`Close ${this.spaceName}: also remove ${this.targets.length === 1 ? "its worktree" : `its ${this.targets.length} worktrees`}?`))
-      .children(this.targets.slice(0, 8).map((w) => h_flex().gap(8)
+      .child(text("Close tab: also remove its worktree?"))
+      .child(h_flex().gap(8)
         .child(text(w.branch ?? "(detached)", t.accent))
         .child(text(w.why ?? "clean", w.why ? t.blocked : t.muted))
-        .when(w.statuses.some((x) => x === "working" || x === "blocked"), (el) => el.child(text("agent still busy", t.working)))))
-      .when(this.targets.length > 8, (el) => el.child(text(`and ${this.targets.length - 8} more`, t.dim)))
-      .child(text(blocked ? "y  unavailable until the above is resolved" : "y  remove worktrees and close their spaces", blocked ? t.dim : t.foreground))
-      .child(text("n  close the spaces, keep the worktrees on disk"))
+        .when(w.statuses.some((x) => x === "working" || x === "blocked"), (el) => el.child(text("agent still busy", t.working))))
+      .child(text(blocked ? "y  unavailable until the above is resolved" : "y  remove worktree and close tab", blocked ? t.dim : t.foreground))
+      .child(text("n  close tab, keep worktree on disk"))
       .child(text("Esc  cancel", t.dim));
   }
 
@@ -630,8 +624,7 @@ export default class Prefix extends View {
     if (this.mode === "agent") return body.child(text("Agent number: 1-9"));
     if (this.mode === "busy") return body.child(text(this.error, t.muted));
     if (this.mode === "error") return body.child(text(this.error, t.blocked)).child(text("Any key closes", t.dim));
-    if (this.mode === "removeAll") return body.child(this.renderRemoveAll(t, text));
-    if (this.mode === "remove") return body.child(text(`Remove worktree ${this.target.branch ?? "(detached)"} and close its space? (y/n)`));
+    if (this.mode === "remove") return body.child(this.renderRemove(t, text));
     return body.child(h_flex().flex_wrap().children(Object.entries(KEYS).map(([k, [label]]) =>
       h_flex().w(190).h(22).gap(8).child(div().w(52).text_color(t.accent).child(k)).child(text(label, t.muted)))));
   }

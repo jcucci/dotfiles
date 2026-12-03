@@ -102,6 +102,9 @@
       }
     }
   },
+  "layout:main-custom": {
+    "ctrl-shift-w": "tabs-custom.close_tab"
+  },
   "mod:prefix": {
     "ctrl-a": "prefix.literal"
   }
