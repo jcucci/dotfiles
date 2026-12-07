@@ -1,6 +1,6 @@
 ---
 name: issue-pick
-description: Sync with latest main, evaluate open GitHub issues, pick one to work on, create a git worktree branch, and open/focus a new Herdr pane running agy with an initial prompt to plan and implement the issue. Use when the user asks to pick a GitHub issue to work on.
+description: Sync with latest main, evaluate open GitHub issues, pick one to work on, create a git worktree branch, and open/focus a new Herdr tab running agy with an initial prompt to plan and implement the issue. Use when the user asks to pick a GitHub issue to work on.
 ---
 
 # Pick a GitHub Issue (Worktree + Herdr + agy)
@@ -14,7 +14,7 @@ First list open issues and inspect the repository:
 
 ## Task
 
-Fetch latest changes from the base branch, pick an open issue, create a git worktree branch for it, and open a new Herdr pane in that worktree running `agy` with an initial prompt to plan and implement the issue.
+Fetch latest changes from the base branch, pick an open issue, create a git worktree branch for it, and open a new Herdr tab in that worktree running `agy` with an initial prompt to plan and implement the issue.
 
 ### 1. Sync with latest main
 
@@ -80,7 +80,7 @@ Create (or reuse) the worktree from `origin/<base>`:
     ```
   - If `~/.config/worktrunk/copy-local-files` is executable, run it inside `"$wt_path"` with `"$main_repo"` so small local ignored files (`.env`, `.vscode/`, etc.) carry over.
 
-### 4. Open the worktree pane in Herdr and launch `agy`
+### 4. Open the worktree tab in Herdr and launch `agy`
 
 Build a clear, self-contained `initial_prompt` for `agy` that includes:
 - The selected issue (`#<number>`: `<title>`, `<url>`) and its body / acceptance criteria
@@ -90,19 +90,34 @@ Build a clear, self-contained `initial_prompt` for `agy` that includes:
 Check whether `herdr-app` is available and reachable (`herdr-app status`).
 
 - **If `herdr-app` is reachable:**
-  - Check `herdr-app ls` for an existing local space/pane already inside `"$wt_path"`:
-    - If one already exists with an active agent, focus it with `herdr-app do pane.focus --pane <pane-id>` instead of starting a duplicate session.
-    - Otherwise, create and focus a new unnamed space in `"$wt_path"` launching `agy` interactively (`-i` / `--prompt-interactive`) with `initial_prompt` (leaving the space unnamed nests it under the repo in Herdr's sidebar; use `jq` to safely encode the JSON payload, and pass session-only `--settings` to auto-trust worktrees under `~/projects/` without modifying `settings.json`):
+  - Find the repo's local space in `herdr-app ls` (matching `folder == "$main_repo"` or `name == "$(basename "$main_repo")"` with `machine == null`):
+    ```bash
+    repo_name=$(basename "$main_repo")
+    target_space=$(herdr-app ls | jq -r --arg repo "$main_repo" --arg name "$repo_name" \
+      '[.spaces[] | select(.machine == null) | select(.folder == $repo or .name == $name)][0].id // empty')
+    ```
+  - Check whether a tab/pane for this worktree already exists (a tab named `"$branch"` in `target_space` from `herdr-app ls`, or a live terminal in `hc ls --json` whose `cwd` is inside `"$wt_path"`):
+    - If one already exists with an active agent, focus it with `herdr-app do pane.focus --pane <pane-id>` (or `herdr-app do tab.select --id <tab-id>`) instead of starting a duplicate session.
+  - Otherwise:
+    - If `target_space` is empty (no space open for this repo yet), create the repo space on the main checkout first so Tab 1 stays on the main checkout:
+      ```bash
+      if [[ -z "$target_space" ]]; then
+        target_space=$(herdr-app do space.new "$(jq -n --arg folder "$main_repo" '{folder: $folder, machine: ""}')" | jq -r '.space // empty')
+      fi
+      ```
+    - Create and focus a new tab in `target_space` named `"$branch"` inside `"$wt_path"`, launching `agy` interactively (`-i` / `--prompt-interactive`) with `initial_prompt` (use `jq` to safely encode the JSON payload, and pass session-only `--settings` to auto-trust worktrees under `~/projects/` without modifying `settings.json`):
       ```bash
       if [[ "$wt_path/" == "$HOME/projects/"* ]]; then
         agy_settings=$(jq -nc --arg p "$wt_path" '{trustedWorkspaces: [$p]}')
-        payload=$(jq -n --arg folder "$wt_path" --arg settings "$agy_settings" --arg prompt "$initial_prompt" \
-          '{folder: $folder, machine: "", argv: ["agy", "--settings", $settings, "-i", $prompt]}')
+        payload=$(jq -n --arg space "$target_space" --arg folder "$wt_path" --arg name "$branch" --arg settings "$agy_settings" --arg prompt "$initial_prompt" \
+          '{space: $space, folder: $folder, name: $name, argv: ["agy", "--settings", $settings, "-i", $prompt]}')
       else
-        payload=$(jq -n --arg folder "$wt_path" --arg prompt "$initial_prompt" \
-          '{folder: $folder, machine: "", argv: ["agy", "-i", $prompt]}')
+        payload=$(jq -n --arg space "$target_space" --arg folder "$wt_path" --arg name "$branch" --arg prompt "$initial_prompt" \
+          '{space: $space, folder: $folder, name: $name, argv: ["agy", "-i", $prompt]}')
       fi
-      herdr-app do space.new "$payload"
+      created=$(herdr-app do tab.new "$payload")
+      tab_id=$(jq -r '.tab // empty' <<< "$created")
+      [[ -n "$tab_id" ]] && herdr-app do tab.select --id "$tab_id"
       ```
 - **Fallback (if `herdr-app` is unavailable or unreachable):**
   - Tell the user the worktree branch `<branch>` and path `"$wt_path"` are ready, and include the command to start `agy` there:
@@ -116,4 +131,4 @@ Do **not** modify code in the original checkout. Give the user a concise summary
 - Selected issue (`#<number>`, title, URL)
 - Key acceptance criteria / technical notes from the issue body
 - Created branch name and worktree path
-- Confirmation that `agy` was launched in the new Herdr pane (or the fallback command if Herdr wasn't reachable)
+- Confirmation that `agy` was launched in the new Herdr tab (or the fallback command if Herdr wasn't reachable)
