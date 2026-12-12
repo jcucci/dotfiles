@@ -27,6 +27,7 @@ require("default.hypr.toggles")
 
 -- Add any other personal Hyprland configuration below.
 -- o.window("qemu", { workspace = "5" })
+o.window("herdr-app", { tag = "+terminal" })
 
 -- .NET: SDKs live in ~/.dotnet (managed by `dnsdk` in ~/.config/zsh/dotnet-sdk.zsh).
 -- Exported here so apps launched from the desktop (Rider, VS Code, ...) see them too.

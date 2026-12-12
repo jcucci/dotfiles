@@ -161,6 +161,7 @@ ninjatestsource() {
 [ -f ~/.config/zsh/agy.zsh ] && source ~/.config/zsh/agy.zsh
 [ -f ~/.config/zsh/azure.zsh ] && source ~/.config/zsh/azure.zsh
 [ -f ~/.config/zsh/claude.zsh ] && source ~/.config/zsh/claude.zsh
+[ -f ~/.config/zsh/clipboard.zsh ] && source ~/.config/zsh/clipboard.zsh
 [ -f ~/.config/zsh/dotnet.zsh ] && source ~/.config/zsh/dotnet.zsh
 [ -f ~/.config/zsh/dotnet-sdk.zsh ] && source ~/.config/zsh/dotnet-sdk.zsh
 [ -f ~/.config/zsh/docker.zsh ] && source ~/.config/zsh/docker.zsh
