@@ -278,15 +278,12 @@ async function openSpaceWithWorktrees(d) {
   if (!worktrees.length) return;
   const allPanes = panes();
   const sameMachineTabs = new Set(spaces().filter((s) => (s.machine ?? null) === on).flatMap((s) => s.tabs.map((t) => t.id)));
-  let restored = 0;
   for (const wt of worktrees) {
     if (allPanes.some((p) => sameMachineTabs.has(p.tab) && p.cwd && inside(p.cwd, wt.path))) continue;
     try {
-      await make("tab.new", JSON.stringify({ space: spaceId, folder: wt.path, ...(wt.branch ? { name: wt.branch } : {}) }));
-      restored++;
+      await make("tab.new", JSON.stringify({ space: spaceId, folder: wt.path, ...(wt.branch ? { name: wt.branch } : {}), focus: false }));
     } catch {}
   }
-  if (restored > 0 && created.tab) run("tab.select", { id: created.tab });
 }
 
 // Plain sh, run on each machine: projects (minus worktrunk folders), then zoxide.
@@ -387,7 +384,7 @@ const KEYS = {
   "(": ["prev space", go("space.prev")],
   ")": ["next space", go("space.next")],
   tab: ["last space", () => { const id = shared("prefix.last"); if (id) run("space.select", { id }); }],
-  X: ["close space", go("space.close")],
+  X: ["close space", go("space.close", { confirmed: true })],
   a: ["claude tab", () => toggleApp("claude", ["claude"])],
   y: ["next waiting agent", nextWaiting],
   Y: ["agent 1-9", "agent"],

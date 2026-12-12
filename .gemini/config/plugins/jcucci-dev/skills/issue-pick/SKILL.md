@@ -1,6 +1,6 @@
 ---
 name: issue-pick
-description: Sync with latest main, evaluate open GitHub issues, pick one to work on, create a git worktree branch, and open/focus a new Herdr tab running agy with an initial prompt to plan and implement the issue. Use when the user asks to pick a GitHub issue to work on.
+description: Sync with latest main, evaluate open GitHub issues, pick one to work on, create a git worktree branch, and open a new Herdr tab in the background running agy with an initial prompt to plan and implement the issue. Use when the user asks to pick a GitHub issue to work on.
 ---
 
 # Pick a GitHub Issue (Worktree + Herdr + agy)
@@ -97,27 +97,25 @@ Check whether `herdr-app` is available and reachable (`herdr-app status`).
       '[.spaces[] | select(.machine == null) | select(.folder == $repo or .name == $name)][0].id // empty')
     ```
   - Check whether a tab/pane for this worktree already exists (a tab named `"$branch"` in `target_space` from `herdr-app ls`, or a live terminal in `hc ls --json` whose `cwd` is inside `"$wt_path"`):
-    - If one already exists with an active agent, focus it with `herdr-app do pane.focus --pane <pane-id>` (or `herdr-app do tab.select --id <tab-id>`) instead of starting a duplicate session.
+    - If one already exists with an active agent, leave it running without stealing focus (do **not** call `pane.focus`, `tab.select`, or `space.select`) and mention the existing tab in the handoff summary instead of starting a duplicate session.
   - Otherwise:
-    - If `target_space` is empty (no space open for this repo yet), create the repo space on the main checkout first so Tab 1 stays on the main checkout:
+    - If `target_space` is empty (no space open for this repo yet), create the repo space on the main checkout first so Tab 1 stays on the main checkout (pass `focus: false` so it does not steal focus from whatever agent the user is currently typing in):
       ```bash
       if [[ -z "$target_space" ]]; then
-        target_space=$(herdr-app do space.new "$(jq -n --arg folder "$main_repo" '{folder: $folder, machine: ""}')" | jq -r '.space // empty')
+        target_space=$(herdr-app do space.new "$(jq -n --arg folder "$main_repo" '{folder: $folder, machine: "", focus: false}')" | jq -r '.space // empty')
       fi
       ```
-    - Create and focus a new tab in `target_space` named `"$branch"` inside `"$wt_path"`, launching `agy` interactively (`-i` / `--prompt-interactive`) with `initial_prompt` (use `jq` to safely encode the JSON payload, and pass session-only `--settings` to auto-trust worktrees under `~/projects/` without modifying `settings.json`):
+    - Create a new tab in the background (`focus: false`) in `target_space` named `"$branch"` inside `"$wt_path"`, launching `agy` interactively (`-i` / `--prompt-interactive`) with `initial_prompt` (use `jq` to safely encode the JSON payload, and pass session-only `--settings` to auto-trust worktrees under `~/projects/` without modifying `settings.json`). Do **not** call `tab.select` or `pane.focus` after creating it, so focus stays wherever the user is working:
       ```bash
       if [[ "$wt_path/" == "$HOME/projects/"* ]]; then
         agy_settings=$(jq -nc --arg p "$wt_path" '{trustedWorkspaces: [$p]}')
         payload=$(jq -n --arg space "$target_space" --arg folder "$wt_path" --arg name "$branch" --arg settings "$agy_settings" --arg prompt "$initial_prompt" \
-          '{space: $space, folder: $folder, name: $name, argv: ["agy", "--settings", $settings, "-i", $prompt]}')
+          '{space: $space, folder: $folder, name: $name, focus: false, argv: ["agy", "--settings", $settings, "-i", $prompt]}')
       else
         payload=$(jq -n --arg space "$target_space" --arg folder "$wt_path" --arg name "$branch" --arg prompt "$initial_prompt" \
-          '{space: $space, folder: $folder, name: $name, argv: ["agy", "-i", $prompt]}')
+          '{space: $space, folder: $folder, name: $name, focus: false, argv: ["agy", "-i", $prompt]}')
       fi
-      created=$(herdr-app do tab.new "$payload")
-      tab_id=$(jq -r '.tab // empty' <<< "$created")
-      [[ -n "$tab_id" ]] && herdr-app do tab.select --id "$tab_id"
+      herdr-app do tab.new "$payload"
       ```
 - **Fallback (if `herdr-app` is unavailable or unreachable):**
   - Tell the user the worktree branch `<branch>` and path `"$wt_path"` are ready, and include the command to start `agy` there:
