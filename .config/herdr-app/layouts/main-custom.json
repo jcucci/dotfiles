@@ -111,8 +111,9 @@
                   },
                   "focus": {
                     "width": 1,
-                    "color": "accent"
+                    "color": "#5e626a"
                   },
+                  "veil": 0.25,
                   "radius": 10,
                   "gap": 8,
                   "lone": true
