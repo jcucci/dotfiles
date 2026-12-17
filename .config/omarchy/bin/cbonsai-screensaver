@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# Custom Omarchy screensaver powered by cbonsai.
+# Uses `cbonsai -l -i` (instead of `-S`, which exits on ncurses KEY_RESIZE when
+# Hyprland resizes the fullscreen terminal) and handles keypress/focus exit
+# using the same pattern as stock omarchy-screensaver.
+
+screensaver_in_focus() {
+  hyprctl activewindow -j | jq -e '.class == "org.omarchy.screensaver"' >/dev/null 2>&1
+}
+
+bonsai_pid=""
+
+exit_screensaver() {
+  trap - EXIT SIGINT SIGTERM SIGHUP SIGQUIT
+  [[ -n $bonsai_pid ]] && kill "$bonsai_pid" 2>/dev/null || true
+  hyprctl eval 'hl.config({ cursor = { invisible = false } })' &>/dev/null \
+    || hyprctl keyword cursor:invisible false &>/dev/null || true
+  pkill -x cbonsai 2>/dev/null || true
+  pkill -f '[o]rg.omarchy.screensaver' 2>/dev/null || true
+  exit 0
+}
+
+trap exit_screensaver EXIT SIGINT SIGTERM SIGHUP SIGQUIT
+
+printf '\033]11;rgb:00/00/00\007' # Pure black background
+stty -echo 2>/dev/null || true
+
+hyprctl eval 'hl.config({ cursor = { invisible = true } })' &>/dev/null \
+  || hyprctl keyword cursor:invisible true &>/dev/null || true
+
+# Wait for the compositor to resize the fullscreen terminal from default 80x24
+# so cbonsai centers on the full monitor.
+wait_for_terminal_resize() {
+  local deadline=$((SECONDS + 2))
+  while ((SECONDS < deadline)) && [[ $(stty size 2>/dev/null) == "24 80" ]]; do
+    sleep 0.02
+  done
+  sleep 0.15
+}
+
+wait_for_terminal_resize
+
+started=$SECONDS
+while true; do
+  cbonsai -l -i -t 0.04 -w 4.00 -L 40 &
+  bonsai_pid=$!
+
+  while kill -0 "$bonsai_pid" 2>/dev/null; do
+    if read -r -s -n1 -t 0.5; then
+      exit_screensaver
+    fi
+    if ((SECONDS - started >= 2)) && ! screensaver_in_focus; then
+      exit_screensaver
+    fi
+  done
+done

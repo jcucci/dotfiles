@@ -29,6 +29,18 @@ require("default.hypr.toggles")
 -- o.window("qemu", { workspace = "5" })
 o.window("herdr-app", { tag = "+terminal" })
 
+-- Custom cbonsai screensaver (Omarchy 4.6 replaced the terminal screensaver with a native binary).
+o.window("^org\\.omarchy\\.screensaver$", {
+  tag = "-terminal",
+  fullscreen = true,
+  no_anim = true,
+  border_size = 0,
+  rounding = 0,
+  no_blur = true,
+  no_shadow = true,
+  opacity = "1 1",
+})
+
 -- .NET: SDKs live in ~/.dotnet (managed by `dnsdk` in ~/.config/zsh/dotnet-sdk.zsh).
 -- Exported here so apps launched from the desktop (Rider, VS Code, ...) see them too.
 local dotnet_root = os.getenv("HOME") .. "/.dotnet"

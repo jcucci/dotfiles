@@ -1,0 +1,102 @@
+#!/bin/bash
+
+# Launch the custom cbonsai screensaver across all monitors using Omarchy's
+# org.omarchy.screensaver window class so Hyprland rules and omarchy.idle stay in sync.
+
+# Exit early if screensaver is already running
+pgrep -f '[o]rg.omarchy.screensaver' && exit 0
+
+# Respect `omarchy toggle screensaver` unless forced
+if omarchy-toggle-enabled screensaver-off && [[ ${1:-} != "force" ]]; then
+  exit 1
+fi
+
+OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
+SCREENSAVER_BIN="$HOME/.config/omarchy/bin/cbonsai-screensaver"
+focused=$(omarchy-hyprland-monitor-focused)
+terminal=$(xdg-terminal-exec --print-id)
+
+case $terminal in
+*Alacritty* | *ghostty* | *foot* | *kitty*) ;;
+*)
+  omarchy-notification-send -g ✋ "$(omarchy-i18n screensaver.terminalOnly)"
+  exit 1
+  ;;
+esac
+
+hypr_focus_monitor() {
+  hyprctl dispatch "hl.dsp.focus({ monitor = \"$1\" })" >/dev/null 2>&1 \
+    || hyprctl dispatch focusmonitor "$1" >/dev/null
+}
+
+hypr_exec() {
+  local command
+  printf -v command '%q ' "$@"
+  command=${command% }
+
+  hyprctl dispatch "hl.dsp.exec_cmd($(jq -Rn --arg c "$command" '$c'), { workspace = $(jq -Rn --arg w "$workspace" '$w'), fullscreen = true })" >/dev/null 2>&1 \
+    || hyprctl dispatch exec -- "[workspace $workspace; fullscreen]" bash -lc "$command" >/dev/null
+}
+
+SOCKET="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
+exec {events}< <(socat -U - "UNIX-CONNECT:$SOCKET" 2>/dev/null)
+
+wait_for_screensaver_window() {
+  local line deadline=$((SECONDS + 5))
+  while ((SECONDS < deadline)) && IFS= read -r -t $((deadline - SECONDS)) -u "$events" line; do
+    [[ $line == openwindow\>\>*,org.omarchy.screensaver,* ]] && return 0
+  done
+}
+
+while read -r m special; do
+  hypr_focus_monitor "$m"
+  workspace=${special:-special:screensaver-$m}
+
+  case $terminal in
+  *Alacritty*)
+    alacritty_args=(--class=org.omarchy.screensaver)
+    [[ -f $OMARCHY_PATH/default/alacritty/screensaver.toml ]] && alacritty_args+=(--config-file "$OMARCHY_PATH/default/alacritty/screensaver.toml")
+    hypr_exec alacritty "${alacritty_args[@]}" -e "$SCREENSAVER_BIN"
+    ;;
+  *ghostty*)
+    ghostty_args=(--class=org.omarchy.screensaver --font-size=16)
+    [[ -f $HOME/.config/omarchy/screensaver/ghostty.conf ]] && ghostty_args+=(--config-file="$HOME/.config/omarchy/screensaver/ghostty.conf")
+    hypr_exec ghostty "${ghostty_args[@]}" -e "$SCREENSAVER_BIN"
+    ;;
+  *foot*)
+    foot_args=(--app-id=org.omarchy.screensaver)
+    [[ -f $OMARCHY_PATH/default/foot/screensaver.ini ]] && foot_args+=(--config="$OMARCHY_PATH/default/foot/screensaver.ini")
+    hypr_exec foot "${foot_args[@]}" -e "$SCREENSAVER_BIN"
+    ;;
+  *kitty*)
+    hypr_exec kitty --class=org.omarchy.screensaver --override font_size=16 --override window_padding_width=0 -e "$SCREENSAVER_BIN"
+    ;;
+  esac
+
+  wait_for_screensaver_window
+
+  if [[ -z $special ]]; then
+    active_special=$(hyprctl monitors -j | jq -r --arg m "$m" '.[] | select(.name == $m) | .specialWorkspace.name')
+    if [[ $active_special != "special:screensaver-$m" ]]; then
+      hyprctl dispatch "hl.dsp.workspace.toggle_special(\"screensaver-$m\")" >/dev/null 2>&1 \
+        || hyprctl dispatch togglespecialworkspace "screensaver-$m" >/dev/null
+    fi
+  fi
+done < <(hyprctl monitors -j | jq -r '.[] | "\(.name) \(.specialWorkspace.name)"')
+
+hypr_focus_monitor "$focused"
+
+(
+  while hyprctl clients -j | SCREENSAVER=org.omarchy.screensaver jq -e 'any(.[]; .mapped and .class == env.SCREENSAVER)' >/dev/null; do
+    IFS= read -r -u "$events" line || break
+  done
+  exec {events}<&-
+  while read -r m active_special; do
+    if [[ $active_special == special:screensaver-* ]]; then
+      hypr_focus_monitor "$m"
+      hyprctl dispatch "hl.dsp.workspace.toggle_special(\"${active_special#special:}\")" >/dev/null 2>&1 \
+        || hyprctl dispatch togglespecialworkspace "${active_special#special:}" >/dev/null
+    fi
+  done < <(hyprctl monitors -j | jq -r '.[] | "\(.name) \(.specialWorkspace.name)"')
+  hypr_focus_monitor "$focused"
+) >/dev/null 2>&1 &
