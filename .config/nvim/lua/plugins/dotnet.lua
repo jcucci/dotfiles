@@ -7,7 +7,10 @@ return {
     config = function()
       -- Get netcoredbg path from the arm64 plugin
       local lazy_path = vim.fn.stdpath("data") .. "/lazy"
-      local netcoredbg_path = lazy_path .. "/netcoredbg-macOS-arm64.nvim/netcoredbg/netcoredbg"
+      local netcoredbg_path = vim.fn.has("mac") == 1
+        and (lazy_path .. "/netcoredbg-macOS-arm64.nvim/netcoredbg/netcoredbg")
+        or (vim.fn.exepath("netcoredbg") ~= "" and vim.fn.exepath("netcoredbg"))
+        or (vim.fn.stdpath("data") .. "/mason/bin/netcoredbg")
 
       require("easy-dotnet").setup({
         lsp = {

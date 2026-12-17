@@ -1,1 +1,1 @@
-/Users/joe.cucci/.claude/CLAUDE.md
+../.claude/CLAUDE.md

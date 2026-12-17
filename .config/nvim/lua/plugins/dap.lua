@@ -21,10 +21,14 @@ return {
     "Cliffback/netcoredbg-macOS-arm64.nvim",
     dependencies = { "mfussenegger/nvim-dap" },
     ft = "cs",
+    -- adapter registration below is OS-aware (mason netcoredbg on Linux)
     config = function()
       local dap = require("dap")
       local lazy_path = vim.fn.stdpath("data") .. "/lazy"
-      local netcoredbg_path = lazy_path .. "/netcoredbg-macOS-arm64.nvim/netcoredbg/netcoredbg"
+      local netcoredbg_path = vim.fn.has("mac") == 1
+        and (lazy_path .. "/netcoredbg-macOS-arm64.nvim/netcoredbg/netcoredbg")
+        or (vim.fn.exepath("netcoredbg") ~= "" and vim.fn.exepath("netcoredbg"))
+        or (vim.fn.stdpath("data") .. "/mason/bin/netcoredbg")
 
       -- Register coreclr adapter
       dap.adapters.coreclr = {
@@ -189,12 +193,11 @@ return {
   {
     "jay-babu/mason-nvim-dap.nvim",
     opts = {
-      ensure_installed = {
+      ensure_installed = vim.list_extend({
         "codelldb", -- Rust (used by rustaceanvim)
         "delve", -- Go
         "js-debug-adapter", -- TypeScript/JavaScript
-        -- netcoredbg handled by netcoredbg-macOS-arm64.nvim plugin above
-      },
+      }, vim.fn.has("mac") == 1 and {} or { "coreclr" }), -- coreclr = netcoredbg (macOS: netcoredbg-macOS-arm64.nvim above)
       handlers = {
         -- Let rustaceanvim handle codelldb configuration
         codelldb = function() end,

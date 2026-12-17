@@ -1,1 +1,1 @@
-/Users/joe.cucci/.claude/statusline-command.sh
+../.claude/statusline-command.sh
