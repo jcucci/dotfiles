@@ -1,6 +1,21 @@
 {
   "altScreenMode": "always",
+  "editorMode": "vim",
   "model": "Gemini 4 Neon (High)",
+  "permissions": {
+    "allow": [
+      "command(herdr-app)",
+      "command(gofmt)",
+      "command(gh)",
+      "mcp(penpot/high_level_overview)",
+      "mcp(penpot/execute_code)",
+      "mcp(penpot/penpot_api_info)",
+      "mcp(penpot/export_shape)",
+      "command(wt)",
+      "command(git log)"
+    ]
+  },
+  "runningLightSpeed": "fast",
   "trustedWorkspaces": [
     "/home/jcucci/projects",
     "/home/jcucci/.config",
@@ -8,6 +23,16 @@
     "/home/jcucci/projects/openlede",
     "/home/jcucci/projects/photo-hopper",
     "/home/jcucci/projects/meal-maestro",
+    "/home/jcucci/projects/openlede-worktrees/feat-issue-3-built-in-wall-clock-daily-scheduling-run-at-tz",
+    "/home/jcucci/projects/openlede-worktrees/feat-issue-13-github-actions-ci-and-ghcr-multi-arch-docker-image",
+    "/home/jcucci/projects/photo-hopper-worktrees/feat-issue-3-architecture-foundation-hardening",
+    "/home/jcucci/projects/openlede-worktrees/feat-issue-1-cross-day-story-deduplication",
     "/home/jcucci/.config/herdr-app"
-  ]
+  ],
+  "usageIndicators": [
+    "context",
+    "quota",
+    "reset"
+  ],
+  "vimInsertFirst": true
 }
