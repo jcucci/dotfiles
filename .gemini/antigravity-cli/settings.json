@@ -1,4 +1,5 @@
 {
+  "altScreenMode": "always",
   "model": "Gemini 4 Neon (High)",
   "trustedWorkspaces": [
     "/home/jcucci/projects",
@@ -6,6 +7,7 @@
     "/home/jcucci/projects/dotnet-sherlock-mcp",
     "/home/jcucci/projects/openlede",
     "/home/jcucci/projects/photo-hopper",
-    "/home/jcucci/projects/meal-maestro"
+    "/home/jcucci/projects/meal-maestro",
+    "/home/jcucci/.config/herdr-app"
   ]
 }
