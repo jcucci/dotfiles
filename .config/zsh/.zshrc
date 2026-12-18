@@ -40,6 +40,7 @@ _gen_completion dotnet   dotnet completions script zsh
 _gen_completion herdr    herdr completion zsh
 _gen_completion uv       uv generate-shell-completion zsh
 _gen_completion kubectl  kubectl completion zsh
+_gen_completion k9s      k9s completion zsh
 unfunction _gen_completion
 fpath=("$ZSH_COMPLETIONS_DIR" $fpath)
 
@@ -127,6 +128,16 @@ alias oc="opencode"
 alias weavr="$HOME/projects/weavr/target/debug/weavr"
 alias ns="$HOME/projects/nimbus-station/src/NimbusStation.Cli/bin/Debug/net10.0/ns"
 
+# yazi: open file manager and cd into the last visited directory on quit (`q`)
+y() {
+  local tmp="$(mktemp -t "yazi-cwd.XXXXXX")" cwd
+  yazi "$@" --cwd-file="$tmp"
+  if cwd="$(command cat -- "$tmp")" && [ -n "$cwd" ] && [ "$cwd" != "$PWD" ]; then
+    builtin cd -- "$cwd"
+  fi
+  rm -f -- "$tmp"
+}
+
 untar() {
     tar -xvzf $1
 }
@@ -172,6 +183,8 @@ ninjatestsource() {
 [ -f ~/.config/zsh/android.zsh ] && source ~/.config/zsh/android.zsh
 
 eval "$(fzf --zsh)"
+# television: smart channel autocomplete on Ctrl+T (loaded before atuin so atuin keeps Ctrl+R)
+(( $+commands[tv] )) && eval "$(tv init zsh)"
 command -v mise &>/dev/null && eval "$(mise activate zsh)"
 eval "$(zoxide init zsh)"
 eval "$(starship init zsh)"

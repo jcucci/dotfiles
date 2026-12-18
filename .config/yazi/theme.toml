@@ -23,7 +23,8 @@ count_selected = { fg = "#1e1e2e", bg = "#74c7ec" }
 border_symbol = "│"
 border_style  = { fg = "#7f849c" }
 
-syntect_theme = "~/.config/yazi/Catppuccin-mocha.tmTheme"
+# Let Yazi use its built-in default syntax theme (Catppuccin-mocha.tmTheme was not installed)
+syntect_theme = ""
 
 [mode]
 normal_main = { fg = "#1e1e2e", bg = "#74c7ec", bold = true }

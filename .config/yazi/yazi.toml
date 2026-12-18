@@ -87,6 +87,9 @@ suppress_preload = false
 fetchers = [
 	# Mimetype
 	{ id = "mime", name = "*", run = "mime", if = "!mime", prio = "high" },
+	# Git status indicators (git.yazi)
+	{ id = "git", url = "*",  run = "git", group = "git" },
+	{ id = "git", url = "*/", run = "git", group = "git" },
 ]
 preloaders = [
 	# Image

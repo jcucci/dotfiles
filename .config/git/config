@@ -1,0 +1,60 @@
+# See https://git-scm.com/docs/git-config
+
+[user]
+	name = Joe Cucci
+	email = jcucci@fastmail.com
+[alias]
+	co = checkout
+	br = branch
+	ci = commit
+	st = status
+	last = log -1 HEAD
+	unstage = reset HEAD --
+[init]
+	defaultBranch = master
+[pull]
+	rebase = false           # Preserved from ~/.gitconfig (set to true to rebase on pull)
+[push]
+	autoSetupRemote = true   # Automatically set upstream branch on push
+[core]
+	pager = delta
+[interactive]
+	diffFilter = delta --color-only
+[delta]
+	navigate = true          # Use n and N to move between diff sections
+	side-by-side = true
+	line-numbers = true
+	hyperlinks = true
+	syntax-theme = ansi      # Follow active terminal/Omarchy palette
+[diff]
+	algorithm = histogram    # Clearer diffs on moved/edited lines
+	colorMoved = default     # Highlight moved blocks cleanly with delta
+	mnemonicPrefix = true    # More intuitive refs in diff output
+[merge]
+	conflictStyle = zdiff3   # Show base ancestor alongside ours/theirs
+	tool = nvimdiff
+[mergetool "nvimdiff"]
+	layout = LOCAL,REMOTE/MERGED
+[mergetool]
+	keepBackup = false
+	prompt = false
+[commit]
+	verbose = true           # Include diff comment in commit message template
+[column]
+	ui = auto                # Output in columns when possible
+[branch]
+	sort = -committerdate    # Sort branches by most recent commit first
+[tag]
+	sort = -version:refname  # Sort version numbers as you would expect
+[rerere]
+	enabled = true           # Record and reuse conflict resolutions
+	autoupdate = true        # Apply stored conflict resolutions automatically
+# Machine/work-specific settings (untracked); keep before the GitHub helpers
+[include]
+	path = ~/.gitconfig.local
+[credential "https://github.com"]
+	helper =
+	helper = "!f() { PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; gh auth git-credential \"$@\"; }; f"
+[credential "https://gist.github.com"]
+	helper =
+	helper = "!f() { PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin\"; gh auth git-credential \"$@\"; }; f"
