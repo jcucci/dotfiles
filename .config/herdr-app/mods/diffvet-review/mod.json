@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "diffvet review",
+  "overlay": {
+    "kind": "window",
+    "frame": "none",
+    "width": 1,
+    "height": 1
+  },
+  "palette": [
+    {
+      "title": "Review diff in diffvet",
+      "command": "mod.open",
+      "args": {
+        "name": "diffvet-review"
+      },
+      "words": "diffvet review git diff"
+    }
+  ]
+}

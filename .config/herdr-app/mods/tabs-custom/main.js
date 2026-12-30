@@ -1,7 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, nextCommand } from "herdr";
-import { launchDiffvetReview } from "./diffvet-review.js";
 
 async function isLinkedWorktree(cwd, on) {
   const opts = on ? { on, timeout: 5000 } : { timeout: 5000 };
@@ -26,7 +25,6 @@ export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.closing = new Set();
-    this.diffvetActive = new Map();
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     cx.spawn(async (cx) => {
       for (;;) {
@@ -34,8 +32,6 @@ export default class Tabs extends View {
         if (cmd === "close_tab") {
           const active = spaces().find((s) => s.active)?.tabs.find((t) => t.active);
           if (active) this.requestClose(active.id, cx);
-        } else if (cmd === "diffvet_review") {
-          launchDiffvetReview(this.diffvetActive, cx);
         }
       }
     });

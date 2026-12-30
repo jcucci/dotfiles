@@ -1,13 +1,6 @@
 {
   "place": "none",
   "title": "Tabs",
-  "palette": [
-    {
-      "title": "Review diff in diffvet",
-      "command": "tabs-custom.diffvet_review",
-      "words": "diffvet review git diff"
-    }
-  ],
   "cloned_from": {
     "name": "tabs",
     "version": "0.1.14"
